@@ -1,13 +1,9 @@
 
 "use client";
 
-import { useEffect, useMemo, useState, FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import {
-  onAuthStateChanged,
-  signOut,
-  User
-} from "firebase/auth";
+import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { auth, db } from "@/lib/firebase";
 import {
   collection,
@@ -19,7 +15,9 @@ import {
   onSnapshot,
   orderBy,
   serverTimestamp,
-  updateDoc
+  updateDoc,
+  type Query,
+  type DocumentData
 } from "firebase/firestore";
 
 type Profile = {
@@ -113,10 +111,12 @@ export default function Dashboard() {
   const teacher = profile?.role === "teacher";
   const student = profile?.role === "student";
 
+  // تسجيل الدخول وتحميل بيانات الحساب
   useEffect(() => {
     return onAuthStateChanged(auth, async (u) => {
       if (!u) {
         router.replace("/login");
+        L(false);
         return;
       }
 
@@ -139,6 +139,7 @@ export default function Dashboard() {
     });
   }, [router]);
 
+  // تحميل المنشورات
   useEffect(() => {
     if (!user || !profile) return;
 
@@ -148,15 +149,23 @@ export default function Dashboard() {
         where("published", "==", true),
         orderBy("createdAt", "desc")
       ),
-      (s) => Posts(s.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (snapshot) => {
+        Posts(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data()
+          }))
+        );
+      },
       () => Notice("تعذر تحميل المنشورات. تحقق من قواعد Firestore.")
     );
   }, [user, profile]);
 
+  // تحميل الفصول حسب صلاحية المستخدم
   useEffect(() => {
     if (!user || !profile) return;
 
-    let q: any;
+    let q: Query<DocumentData>;
 
     if (admin) {
       q = query(collection(db, "rooms"));
@@ -179,68 +188,118 @@ export default function Dashboard() {
 
     return onSnapshot(
       q,
-      (s) => Rooms(
-        s.docs.map(d => ({ id: d.id, ...d.data() } as Room))
-      ),
+      (snapshot) => {
+        Rooms(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data()
+          } as Room))
+        );
+      },
       () => Notice("تعذر تحميل جروبات الفصول. راجع قواعد Firestore.")
     );
   }, [user, profile, admin, teacher, student]);
 
+  // تحميل المستخدمين للإدارة
   useEffect(() => {
     if (!admin) return;
 
     return onSnapshot(
       collection(db, "users"),
-      (s) => AllUsers(
-        s.docs.map(d => ({ id: d.id, ...d.data() }))
-      ),
+      (snapshot) => {
+        AllUsers(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data()
+          }))
+        );
+      },
       () => Notice("تعذر تحميل قائمة المستخدمين.")
     );
   }, [admin]);
 
+  // بيانات الفصل المحدد
   useEffect(() => {
-    if (!selected) return;
+    if (!selected) {
+      Messages([]);
+      Timetable([]);
+      Evaluations([]);
+      return;
+    }
 
-    const base = collection(db, "rooms", selected.id);
+    const messagesQuery = query(
+      collection(db, "rooms", selected.id, "messages"),
+      orderBy("createdAt", "asc")
+    );
 
-    const a = onSnapshot(
-      query(collection(base, "messages"), orderBy("createdAt", "asc")),
-      s => Messages(s.docs.map(d => ({ id: d.id, ...d.data() }))),
+    const timetableQuery = query(
+      collection(db, "rooms", selected.id, "timetable"),
+      orderBy("createdAt", "asc")
+    );
+
+    const evaluationsQuery = query(
+      collection(db, "rooms", selected.id, "evaluations"),
+      orderBy("createdAt", "desc")
+    );
+
+    const unsubscribeMessages = onSnapshot(
+      messagesQuery,
+      (snapshot) => {
+        Messages(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data()
+          }))
+        );
+      },
       () => Messages([])
     );
 
-    const b = onSnapshot(
-      query(collection(base, "timetable"), orderBy("createdAt", "asc")),
-      s => Timetable(s.docs.map(d => ({ id: d.id, ...d.data() }))),
+    const unsubscribeTimetable = onSnapshot(
+      timetableQuery,
+      (snapshot) => {
+        Timetable(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data()
+          }))
+        );
+      },
       () => Timetable([])
     );
 
-    const c = onSnapshot(
-      query(collection(base, "evaluations"), orderBy("createdAt", "desc")),
-      s => Evaluations(s.docs.map(d => ({ id: d.id, ...d.data() }))),
+    const unsubscribeEvaluations = onSnapshot(
+      evaluationsQuery,
+      (snapshot) => {
+        Evaluations(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data()
+          }))
+        );
+      },
       () => Evaluations([])
     );
 
     return () => {
-      a();
-      b();
-      c();
+      unsubscribeMessages();
+      unsubscribeTimetable();
+      unsubscribeEvaluations();
     };
   }, [selected]);
 
   const teachers = useMemo(
-    () => allUsers.filter(u => u.role === "teacher"),
+    () => allUsers.filter((u) => u.role === "teacher"),
     [allUsers]
   );
 
+  // رفع الصور إلى Cloudinary
   async function upload(file: File, path: string) {
     if (file.size > 10 * 1024 * 1024) {
       throw new Error("حجم الصورة يجب ألا يتجاوز 10 ميجابايت.");
     }
 
-    if (
-      !["image/jpeg", "image/png", "image/webp"].includes(file.type)
-    ) {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
       throw new Error("يُسمح بصور JPG وPNG وWebP فقط.");
     }
 
@@ -269,6 +328,7 @@ export default function Dashboard() {
     return data.secure_url as string;
   }
 
+  // إنشاء منشور
   async function createPost(e: FormEvent) {
     e.preventDefault();
 
@@ -297,6 +357,7 @@ export default function Dashboard() {
     }
   }
 
+  // إنشاء فصل
   async function createRoom(e: FormEvent) {
     e.preventDefault();
 
@@ -319,6 +380,7 @@ export default function Dashboard() {
     }
   }
 
+  // إسناد مدرس إلى فصل
   async function assignTeacher(room: Room) {
     const uid = teacherPick[room.id];
 
@@ -337,6 +399,7 @@ export default function Dashboard() {
     }
   }
 
+  // اعتماد طالب
   async function approveStudent(id: string) {
     try {
       await updateDoc(doc(db, "users", id), {
@@ -349,6 +412,7 @@ export default function Dashboard() {
     }
   }
 
+  // تغيير صلاحية المستخدم
   async function changeRole(
     id: string,
     role: "teacher" | "student"
@@ -369,6 +433,7 @@ export default function Dashboard() {
     }
   }
 
+  // إضافة حصة للجدول
   async function addSchedule(e: FormEvent) {
     e.preventDefault();
 
@@ -392,6 +457,7 @@ export default function Dashboard() {
     }
   }
 
+  // رفع تقييم أسبوعي
   async function addEvaluation(e: FormEvent) {
     e.preventDefault();
 
@@ -420,6 +486,7 @@ export default function Dashboard() {
     }
   }
 
+  // إرسال رسالة
   async function sendMessage(e: FormEvent) {
     e.preventDefault();
 
@@ -472,9 +539,8 @@ export default function Dashboard() {
           <div>
             <h1>مدرستي</h1>
             <div>
-              {profile.displayName} · {
-                admin ? "الإدارة" : teacher ? "مدرس" : "طالب"
-              }
+              {profile.displayName} ·{" "}
+              {admin ? "الإدارة" : teacher ? "مدرس" : "طالب"}
             </div>
           </div>
         </div>
@@ -554,7 +620,7 @@ export default function Dashboard() {
                   <textarea
                     placeholder="اكتب تفاصيل الفعالية أو الإعلان..."
                     value={caption}
-                    onChange={e => C(e.target.value)}
+                    onChange={(e) => C(e.target.value)}
                     required
                   />
 
@@ -563,9 +629,7 @@ export default function Dashboard() {
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
-                    onChange={e =>
-                      PF(e.target.files?.[0] || null)
-                    }
+                    onChange={(e) => PF(e.target.files?.[0] || null)}
                   />
 
                   <button>نشر المنشور</button>
@@ -574,7 +638,7 @@ export default function Dashboard() {
             )}
 
             <div className="feed">
-              {posts.map(p => (
+              {posts.map((p) => (
                 <Post
                   key={p.id}
                   post={p}
@@ -603,7 +667,7 @@ export default function Dashboard() {
                   <input
                     placeholder="مثال: أولى ثانوي فصل 1"
                     value={roomTitle}
-                    onChange={e => RT(e.target.value)}
+                    onChange={(e) => RT(e.target.value)}
                   />
                 </label>
 
@@ -611,7 +675,7 @@ export default function Dashboard() {
                   النظام
                   <select
                     value={roomSystem}
-                    onChange={e => RS(e.target.value)}
+                    onChange={(e) => RS(e.target.value)}
                   >
                     <option>نظامي</option>
                     <option>خدمات</option>
@@ -622,9 +686,9 @@ export default function Dashboard() {
                   الصف
                   <select
                     value={roomGrade}
-                    onChange={e => RG(e.target.value)}
+                    onChange={(e) => RG(e.target.value)}
                   >
-                    {GRADES.map(x => (
+                    {GRADES.map((x) => (
                       <option key={x}>{x}</option>
                     ))}
                   </select>
@@ -634,7 +698,7 @@ export default function Dashboard() {
                   رقم الفصل
                   <input
                     value={roomNo}
-                    onChange={e => RN(e.target.value)}
+                    onChange={(e) => RN(e.target.value)}
                     required
                   />
                 </label>
@@ -651,7 +715,7 @@ export default function Dashboard() {
               )}
 
               <div className="roomlist">
-                {rooms.map(r => (
+                {rooms.map((r) => (
                   <div className="room" key={r.id}>
                     <b>{r.title}</b>
                     <p>
@@ -662,8 +726,8 @@ export default function Dashboard() {
 
                     <select
                       value={teacherPick[r.id] || ""}
-                      onChange={e =>
-                        TeacherPick(v => ({
+                      onChange={(e) =>
+                        TeacherPick((v) => ({
                           ...v,
                           [r.id]: e.target.value
                         }))
@@ -671,7 +735,7 @@ export default function Dashboard() {
                     >
                       <option value="">اختر مدرساً</option>
 
-                      {teachers.map(t => (
+                      {teachers.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.displayName} – {t.email}
                         </option>
@@ -694,8 +758,8 @@ export default function Dashboard() {
 
               <div className="roomlist">
                 {allUsers
-                  .filter(u => u.role === "student" && !u.approved)
-                  .map(u => (
+                  .filter((u) => u.role === "student" && !u.approved)
+                  .map((u) => (
                     <div className="room" key={u.id}>
                       <b>{u.displayName}</b>
                       <p>
@@ -711,7 +775,7 @@ export default function Dashboard() {
               </div>
 
               {allUsers.filter(
-                u => u.role === "student" && !u.approved
+                (u) => u.role === "student" && !u.approved
               ).length === 0 && (
                 <p>لا توجد طلبات معلقة حالياً.</p>
               )}
@@ -726,8 +790,8 @@ export default function Dashboard() {
 
               <div className="roomlist">
                 {allUsers
-                  .filter(u => u.id !== user.uid)
-                  .map(u => (
+                  .filter((u) => u.id !== user.uid)
+                  .map((u) => (
                     <div className="room" key={u.id}>
                       <b>{u.displayName}</b>
                       <p>{u.email}</p>
@@ -772,7 +836,7 @@ export default function Dashboard() {
             )}
 
             <div className="roomlist">
-              {rooms.map(r => (
+              {rooms.map((r) => (
                 <button
                   className="room room-button"
                   key={r.id}
@@ -819,7 +883,7 @@ export default function Dashboard() {
                     <input
                       placeholder="اسم المادة"
                       value={subject}
-                      onChange={e => Subject(e.target.value)}
+                      onChange={(e) => Subject(e.target.value)}
                       required
                     />
                   </label>
@@ -828,9 +892,9 @@ export default function Dashboard() {
                     اليوم
                     <select
                       value={day}
-                      onChange={e => Day(e.target.value)}
+                      onChange={(e) => Day(e.target.value)}
                     >
-                      {DAYS.map(x => (
+                      {DAYS.map((x) => (
                         <option key={x}>{x}</option>
                       ))}
                     </select>
@@ -840,9 +904,9 @@ export default function Dashboard() {
                     الحصة
                     <select
                       value={period}
-                      onChange={e => Period(e.target.value)}
+                      onChange={(e) => Period(e.target.value)}
                     >
-                      {PERIODS.map(x => (
+                      {PERIODS.map((x) => (
                         <option key={x}>{x}</option>
                       ))}
                     </select>
@@ -863,7 +927,7 @@ export default function Dashboard() {
                   </thead>
 
                   <tbody>
-                    {timetable.map(t => (
+                    {timetable.map((t) => (
                       <tr key={t.id}>
                         <td>{t.day}</td>
                         <td>{t.period}</td>
@@ -892,7 +956,7 @@ export default function Dashboard() {
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
                     required
-                    onChange={e =>
+                    onChange={(e) =>
                       EF(e.target.files?.[0] || null)
                     }
                   />
@@ -902,7 +966,7 @@ export default function Dashboard() {
               )}
 
               <div className="evaluation-grid">
-                {evaluations.map(v => (
+                {evaluations.map((v) => (
                   <article className="evaluation" key={v.id}>
                     <img src={v.imageUrl} alt="التقييم الأسبوعي" />
                     <div>
@@ -927,7 +991,7 @@ export default function Dashboard() {
               </p>
 
               <div className="messages" aria-live="polite">
-                {messages.map(m => (
+                {messages.map((m) => (
                   <div
                     className={`message ${
                       m.senderId === user.uid ? "mine" : ""
@@ -950,7 +1014,7 @@ export default function Dashboard() {
                 <input
                   placeholder="اكتب رسالتك..."
                   value={msg}
-                  onChange={e => Msg(e.target.value)}
+                  onChange={(e) => Msg(e.target.value)}
                   maxLength={2000}
                 />
 
@@ -966,6 +1030,7 @@ export default function Dashboard() {
   );
 }
 
+// مكون المنشور والتعليقات
 function Post({
   post,
   user,
@@ -985,7 +1050,14 @@ function Post({
         collection(db, "posts", post.id, "comments"),
         orderBy("createdAt", "asc")
       ),
-      s => Comments(s.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (snapshot) => {
+        Comments(
+          snapshot.docs.map((d) => ({
+            id: d.id,
+            ...d.data()
+          }))
+        );
+      },
       () => Error("تعذر تحميل التعليقات.")
     );
   }, [post.id]);
@@ -1029,7 +1101,7 @@ function Post({
         <div className="comments">
           <b>التعليقات</b>
 
-          {comments.map(c => (
+          {comments.map((c) => (
             <p key={c.id}>
               <strong>{c.author || "مستخدم"}:</strong> {c.text}
             </p>
@@ -1041,7 +1113,7 @@ function Post({
             <input
               placeholder="اكتب تعليقاً..."
               value={comment}
-              onChange={e => Comment(e.target.value)}
+              onChange={(e) => Comment(e.target.value)}
               maxLength={1000}
             />
 
