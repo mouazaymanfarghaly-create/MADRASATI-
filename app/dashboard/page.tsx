@@ -1,9 +1,18 @@
 
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent
+} from "react";
 import { useRouter } from "next/navigation";
-import { onAuthStateChanged, signOut, type User } from "firebase/auth";
+import {
+  onAuthStateChanged,
+  signOut,
+  type User
+} from "firebase/auth";
 import { auth, db } from "@/lib/firebase";
 import {
   collection,
@@ -74,6 +83,20 @@ const PERIODS = [
 const CLOUD_NAME = "t3zpai2";
 const UPLOAD_PRESET = "madrasati_upload";
 
+function getTime(value: any): number {
+  if (!value) return 0;
+
+  if (typeof value.toMillis === "function") {
+    return value.toMillis();
+  }
+
+  if (value.seconds) {
+    return value.seconds * 1000;
+  }
+
+  return 0;
+}
+
 export default function Dashboard() {
   const router = useRouter();
 
@@ -90,6 +113,7 @@ export default function Dashboard() {
   const [evaluations, Evaluations] = useState<Item[]>([]);
   const [notice, Notice] = useState("");
   const [allUsers, AllUsers] = useState<Item[]>([]);
+  const [postsLoading, PostsLoading] = useState(true);
 
   const [caption, C] = useState("");
   const [postFile, PF] = useState<File | null>(null);
@@ -113,10 +137,12 @@ export default function Dashboard() {
 
   // تسجيل الدخول وتحميل بيانات الحساب
   useEffect(() => {
-    return onAuthStateChanged(auth, async (u) => {
+    const unsubscribe = onAuthStateChanged(auth, async (u) => {
       if (!u) {
-        router.replace("/login");
+        U(null);
+        P(null);
         L(false);
+        router.replace("/login");
         return;
       }
 
@@ -131,34 +157,52 @@ export default function Dashboard() {
           P(null);
           Notice("ملف الحساب غير موجود في قاعدة البيانات. تواصل مع الإدارة.");
         }
-      } catch {
+      } catch (error) {
+        console.error("Profile loading error:", error);
         Notice("تعذر تحميل بيانات الحساب.");
       } finally {
         L(false);
       }
     });
+
+    return () => unsubscribe();
   }, [router]);
 
-  // تحميل المنشورات
+  // تحميل المنشورات للطلاب والمدرسين والإدارة
   useEffect(() => {
     if (!user || !profile) return;
 
-    return onSnapshot(
-      query(
-        collection(db, "posts"),
-        where("published", "==", true),
-        orderBy("createdAt", "desc")
-      ),
-      (snapshot) => {
-        Posts(
-          snapshot.docs.map((d) => ({
-            id: d.id,
-            ...d.data()
-          }))
-        );
-      },
-      () => Notice("تعذر تحميل المنشورات. تحقق من قواعد Firestore.")
+    PostsLoading(true);
+
+    const postsQuery = query(
+      collection(db, "posts"),
+      where("published", "==", true)
     );
+
+    const unsubscribe = onSnapshot(
+      postsQuery,
+      (snapshot) => {
+        const loadedPosts: Item[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...d.data()
+        }));
+
+        loadedPosts.sort((a, b) => {
+          return getTime(b.createdAt) - getTime(a.createdAt);
+        });
+
+        Posts(loadedPosts);
+        PostsLoading(false);
+      },
+      (error) => {
+        console.error("Posts loading error:", error);
+        Posts([]);
+        PostsLoading(false);
+        Notice("تعذر تحميل المنشورات. تحقق من صلاحيات Firestore.");
+      }
+    );
+
+    return () => unsubscribe();
   }, [user, profile]);
 
   // تحميل الفصول حسب صلاحية المستخدم
@@ -186,7 +230,7 @@ export default function Dashboard() {
       return;
     }
 
-    return onSnapshot(
+    const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
         Rooms(
@@ -196,15 +240,20 @@ export default function Dashboard() {
           } as Room))
         );
       },
-      () => Notice("تعذر تحميل جروبات الفصول. راجع قواعد Firestore.")
+      (error) => {
+        console.error("Rooms loading error:", error);
+        Notice("تعذر تحميل جروبات الفصول. راجع قواعد Firestore.");
+      }
     );
+
+    return () => unsubscribe();
   }, [user, profile, admin, teacher, student]);
 
   // تحميل المستخدمين للإدارة
   useEffect(() => {
     if (!admin) return;
 
-    return onSnapshot(
+    const unsubscribe = onSnapshot(
       collection(db, "users"),
       (snapshot) => {
         AllUsers(
@@ -214,8 +263,13 @@ export default function Dashboard() {
           }))
         );
       },
-      () => Notice("تعذر تحميل قائمة المستخدمين.")
+      (error) => {
+        console.error("Users loading error:", error);
+        Notice("تعذر تحميل قائمة المستخدمين.");
+      }
     );
+
+    return () => unsubscribe();
   }, [admin]);
 
   // بيانات الفصل المحدد
@@ -252,7 +306,10 @@ export default function Dashboard() {
           }))
         );
       },
-      () => Messages([])
+      (error) => {
+        console.error("Messages loading error:", error);
+        Messages([]);
+      }
     );
 
     const unsubscribeTimetable = onSnapshot(
@@ -265,7 +322,10 @@ export default function Dashboard() {
           }))
         );
       },
-      () => Timetable([])
+      (error) => {
+        console.error("Timetable loading error:", error);
+        Timetable([]);
+      }
     );
 
     const unsubscribeEvaluations = onSnapshot(
@@ -278,7 +338,10 @@ export default function Dashboard() {
           }))
         );
       },
-      () => Evaluations([])
+      (error) => {
+        console.error("Evaluations loading error:", error);
+        Evaluations([]);
+      }
     );
 
     return () => {
@@ -375,7 +438,8 @@ export default function Dashboard() {
 
       RT("");
       Notice("تم إنشاء جروب الفصل.");
-    } catch {
+    } catch (error) {
+      console.error("Create room error:", error);
       Notice("تعذر إنشاء الفصل. تحقق من صلاحيات الإدارة.");
     }
   }
@@ -394,7 +458,8 @@ export default function Dashboard() {
       });
 
       Notice("تم إسناد المدرس إلى الفصل.");
-    } catch {
+    } catch (error) {
+      console.error("Assign teacher error:", error);
       Notice("تعذر إسناد المدرس.");
     }
   }
@@ -407,7 +472,8 @@ export default function Dashboard() {
       });
 
       Notice("تم اعتماد الطالب.");
-    } catch {
+    } catch (error) {
+      console.error("Approve student error:", error);
       Notice("تعذر اعتماد الطالب.");
     }
   }
@@ -428,7 +494,8 @@ export default function Dashboard() {
           ? "تم تفعيل حساب المدرس."
           : "تم تغيير الصلاحية إلى طالب."
       );
-    } catch {
+    } catch (error) {
+      console.error("Change role error:", error);
       Notice("تعذر تعديل الصلاحية.");
     }
   }
@@ -452,7 +519,8 @@ export default function Dashboard() {
 
       Subject("");
       Notice("تمت إضافة الحصة إلى الجدول.");
-    } catch {
+    } catch (error) {
+      console.error("Add schedule error:", error);
       Notice("تعذرت إضافة الحصة.");
     }
   }
@@ -482,6 +550,7 @@ export default function Dashboard() {
       EF(null);
       Notice("تم رفع التقييم الأسبوعي.");
     } catch (error: any) {
+      console.error("Add evaluation error:", error);
       Notice(error?.message || "تعذر رفع التقييم.");
     }
   }
@@ -504,7 +573,8 @@ export default function Dashboard() {
       );
 
       Msg("");
-    } catch {
+    } catch (error) {
+      console.error("Send message error:", error);
       Notice("تعذر إرسال الرسالة. تأكد أنك عضو في هذا الفصل.");
     }
   }
@@ -648,9 +718,13 @@ export default function Dashboard() {
               ))}
             </div>
 
-            {posts.length === 0 && (
+            {postsLoading && (
+              <div className="empty">جارٍ تحميل المنشورات...</div>
+            )}
+
+            {!postsLoading && posts.length === 0 && (
               <div className="empty">
-                لا توجد منشورات حتى الآن.
+                لا توجد منشورات منشورة حتى الآن.
               </div>
             )}
           </>
@@ -1045,11 +1119,13 @@ function Post({
   const [error, Error] = useState("");
 
   useEffect(() => {
-    return onSnapshot(
-      query(
-        collection(db, "posts", post.id, "comments"),
-        orderBy("createdAt", "asc")
-      ),
+    const commentsQuery = query(
+      collection(db, "posts", post.id, "comments"),
+      orderBy("createdAt", "asc")
+    );
+
+    const unsubscribe = onSnapshot(
+      commentsQuery,
       (snapshot) => {
         Comments(
           snapshot.docs.map((d) => ({
@@ -1057,9 +1133,15 @@ function Post({
             ...d.data()
           }))
         );
+        Error("");
       },
-      () => Error("تعذر تحميل التعليقات.")
+      (err) => {
+        console.error("Comments loading error:", err);
+        Error("تعذر تحميل التعليقات.");
+      }
     );
+
+    return () => unsubscribe();
   }, [post.id]);
 
   async function addComment(e: FormEvent) {
@@ -1080,8 +1162,9 @@ function Post({
 
       Comment("");
       Error("");
-    } catch {
-      Error("يجب تسجيل الدخول للتعليق، أو تحقق من صلاحيات Firestore.");
+    } catch (err) {
+      console.error("Add comment error:", err);
+      Error("تعذر إضافة التعليق. تحقق من صلاحيات Firestore.");
     }
   }
 
