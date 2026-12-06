@@ -1,0 +1,19 @@
+rules_version = '2';
+service firebase.storage {
+ match /b/{bucket}/o {
+  function signed(){ return request.auth != null; }
+  function hasProfile(){ return signed() && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid)); }
+  function profile(){ return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data; }
+  function admin(){ return hasProfile() && profile().role == 'admin'; }
+  function teacher(){ return hasProfile() && profile().role == 'teacher'; }
+  function assigned(roomId){ return teacher() && request.auth.uid in firestore.get(/databases/(default)/documents/rooms/$(roomId)).data.teacherIds; }
+  match /school-posts/{fileName} {
+   allow read: if true;
+   allow write: if admin() && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+  }
+  match /weekly-evaluations/{roomId}/{fileName} {
+   allow read: if signed();
+   allow write: if assigned(roomId) && request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+  }
+ }
+}

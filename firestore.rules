@@ -1,0 +1,52 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed(){ return request.auth != null; }
+  function hasProfile(){ return signed() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+  function profile(){ return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+  function admin(){ return hasProfile() && profile().role == 'admin'; }
+  function teacher(){ return hasProfile() && profile().role == 'teacher'; }
+  function approvedStudent(){ return hasProfile() && profile().role == 'student' && profile().approved == true; }
+  function roomData(roomId){ return get(/databases/$(database)/documents/rooms/$(roomId)).data; }
+  function roomMember(roomId){
+   return admin() ||
+    (teacher() && request.auth.uid in roomData(roomId).teacherIds) ||
+    (approvedStudent() && profile().system == roomData(roomId).system && profile().grade == roomData(roomId).grade && profile().className == roomData(roomId).className);
+  }
+  match /users/{uid} {
+   allow create: if signed() && request.auth.uid == uid && request.resource.data.role == 'student' && request.resource.data.approved == false;
+   allow read: if signed() && (request.auth.uid == uid || admin());
+   allow update: if admin() || (signed() && request.auth.uid == uid && request.resource.data.role == resource.data.role && request.resource.data.approved == resource.data.approved && request.resource.data.email == resource.data.email);
+   allow delete: if admin();
+  }
+  match /posts/{postId} {
+   allow read: if resource.data.published == true || admin();
+   allow create: if admin() && request.resource.data.published == true;
+   allow update,delete: if admin();
+   match /comments/{commentId} {
+    allow read: if signed();
+    allow create: if signed() && request.resource.data.uid == request.auth.uid && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000;
+    allow update,delete: if admin() || (signed() && resource.data.uid == request.auth.uid);
+   }
+  }
+  match /rooms/{roomId} {
+   allow read: if roomMember(roomId);
+   allow create,update,delete: if admin();
+   match /messages/{messageId} {
+    allow read: if roomMember(roomId);
+    allow create: if roomMember(roomId) && request.resource.data.senderId == request.auth.uid && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000;
+    allow update,delete: if admin() || (signed() && resource.data.senderId == request.auth.uid && roomMember(roomId));
+   }
+   match /timetable/{entryId} {
+    allow read: if roomMember(roomId);
+    allow create,update,delete: if admin();
+   }
+   match /evaluations/{evaluationId} {
+    allow read: if roomMember(roomId);
+    allow create: if teacher() && request.auth.uid in roomData(roomId).teacherIds && request.resource.data.teacherId == request.auth.uid && request.resource.data.imageUrl is string;
+    allow update,delete: if admin() || (teacher() && resource.data.teacherId == request.auth.uid && request.auth.uid in roomData(roomId).teacherIds);
+   }
+  }
+  match /{document=**} { allow read,write: if false; }
+ }
+}
