@@ -1,0 +1,32 @@
+MADRASATI PROJECT FILE MAP
+
+Root files:
+  package.json
+  tsconfig.json
+  next.config.mjs
+  next-env.d.ts
+  firebase.json
+  .firebaserc
+  .gitignore
+  .env.example
+  README.md
+  firestore.rules
+  storage.rules
+
+Application files:
+  app/page.tsx
+  app/layout.tsx
+  app/globals.css
+  app/login/page.tsx
+  app/signup/page.tsx
+  app/dashboard/page.tsx
+
+Firebase client:
+  lib/firebase.ts
+
+Images:
+  public/images/school-logo.webp
+  public/images/education-banner.jpeg
+  public/images/school-aerial.webp
+
+IMPORTANT: Keep every file at the exact path shown. Do not rename files to add numbering or prefixes.
